@@ -13,6 +13,8 @@ const geistMono = Geist_Mono({
 	subsets: ["latin"],
 });
 
+// добавить шрифты(пока пох)
+
 export const metadata: Metadata = {
 	title: "Pro Habit Tracer",
 	description: "Pro Habit Tracer",
