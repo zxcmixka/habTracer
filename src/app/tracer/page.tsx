@@ -1,141 +1,180 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { createClient } from "@/utils/supabase/client";
+import { useRouter } from "next/navigation";
 
 type Week = {
-	days: boolean[]; // 7 дней
-	weekStart: string; // начало недели в формате YYYY-MM-DD
+	days: boolean[];
+	weekStart: string;
 };
 
 type Card = {
-	id: number;
+	id: string;
 	name: string;
 	description: string;
-	weeklyGoal: number;
+	weekly_goal: number;
 	weeks: Week[];
 };
 
 export default function TracerPage() {
 	const [cards, setCards] = useState<Card[]>([]);
+	const [user, setUser] = useState<any>(null);
+	const [loading, setLoading] = useState(true);
+
 	const [name, setName] = useState("");
 	const [description, setDescription] = useState("");
 	const [weeklyGoal, setWeeklyGoal] = useState(1);
 
+	const router = useRouter();
+	const supabase = createClient();
+
 	const getWeekStart = (date: Date) => {
 		const d = new Date(date);
-		const day = d.getDay(); // 0 = Sunday
-		d.setDate(d.getDate() - day); // начало недели (воскресенье)
+		const day = d.getDay();
+		d.setDate(d.getDate() - day);
 		return d.toISOString().split("T")[0];
 	};
 
 	const todayIndex = new Date().getDay();
 
-	// Добавление новой карточки
-	const addCard = () => {
-		if (!name) return;
-		const newCard: Card = {
-			id: Date.now(),
+	// 1. Загрузка данных
+	useEffect(() => {
+		const fetchData = async () => {
+			const {
+				data: { user: currentUser },
+			} = await supabase.auth.getUser();
+			if (!currentUser) {
+				router.push("/login");
+				return;
+			}
+			setUser(currentUser);
+
+			const { data: habits, error } = await supabase
+				.from("habits")
+				.select("*")
+				.order("created_at", { ascending: true });
+
+			if (!error && habits) setCards(habits as Card[]);
+			setLoading(false);
+		};
+		fetchData();
+	}, [router, supabase]);
+
+	// 2. Добавление привычки
+	const addCard = async () => {
+		if (!name || !user) return;
+		const newHabit = {
 			name,
 			description,
-			weeklyGoal,
+			weekly_goal: weeklyGoal,
 			weeks: [
-				{
-					days: Array(7).fill(false),
-					weekStart: getWeekStart(new Date()),
-				},
+				{ days: Array(7).fill(false), weekStart: getWeekStart(new Date()) },
 			],
+			user_id: user.id,
 		};
-		setCards([...cards, newCard]);
-		setName("");
-		setDescription("");
-		setWeeklyGoal(1);
+
+		const { data, error } = await supabase
+			.from("habits")
+			.insert([newHabit])
+			.select()
+			.single();
+		if (!error && data) {
+			setCards([...cards, data as Card]);
+			setName("");
+			setDescription("");
+			setWeeklyGoal(1);
+		}
 	};
 
-	// Отмечаем только сегодняшний день
-	const markToday = (cardId: number) => {
-		setCards(prev =>
-			prev.map(card => {
-				if (card.id === cardId) {
-					const weekStart = getWeekStart(new Date());
-					let weeks = card.weeks ?? [];
+	// 3. Удаление привычки
+	const deleteCard = async (e: React.MouseEvent, cardId: string) => {
+		e.stopPropagation(); // Чтобы не сработал клик по карточке
+		if (!window.confirm("Удалить эту привычку навсегда?")) return;
 
-					let lastWeek = weeks[weeks.length - 1];
-					if (!lastWeek || lastWeek.weekStart !== weekStart) {
-						lastWeek = { days: Array(7).fill(false), weekStart };
-						weeks = [...weeks, lastWeek];
-					}
-
-					const newWeeks = [...weeks];
-					newWeeks[newWeeks.length - 1].days[todayIndex] = true;
-
-					return { ...card, weeks: newWeeks };
-				}
-				return card;
-			}),
-		);
+		const { error } = await supabase.from("habits").delete().eq("id", cardId);
+		if (!error) setCards(prev => prev.filter(c => c.id !== cardId));
 	};
 
-	// Подсчёт выполненных недель
+	// 4. Отметка дня (Toggle - вкл/выкл)
+	const markToday = async (cardId: string) => {
+		const card = cards.find(c => c.id === cardId);
+		if (!card) return;
+
+		const weekStart = getWeekStart(new Date());
+		let weeks = [...(card.weeks ?? [])];
+		let lastWeekIndex = weeks.length - 1;
+
+		if (lastWeekIndex < 0 || weeks[lastWeekIndex].weekStart !== weekStart) {
+			weeks.push({ days: Array(7).fill(false), weekStart });
+			lastWeekIndex = weeks.length - 1;
+		}
+
+		const newWeeks = JSON.parse(JSON.stringify(weeks)); // Глубокая копия
+		newWeeks[lastWeekIndex].days[todayIndex] =
+			!newWeeks[lastWeekIndex].days[todayIndex];
+
+		const { error } = await supabase
+			.from("habits")
+			.update({ weeks: newWeeks })
+			.eq("id", cardId);
+		if (!error) {
+			setCards(prev =>
+				prev.map(c => (c.id === cardId ? { ...c, weeks: newWeeks } : c)),
+			);
+		}
+	};
+
 	const getCompletedWeeks = (card: Card) => {
-		const weeks = card.weeks ?? [];
-		return weeks.filter(
-			week => week.days.filter(Boolean).length >= card.weeklyGoal,
+		return (card.weeks ?? []).filter(
+			w => w.days.filter(Boolean).length >= card.weekly_goal,
 		).length;
 	};
 
-	// useEffect для автоматического создания новой недели
-	useEffect(() => {
-		const interval = setInterval(() => {
-			const weekStart = getWeekStart(new Date());
-			setCards(prev =>
-				prev.map(card => {
-					const lastWeek = card.weeks[card.weeks.length - 1];
-					if (lastWeek.weekStart !== weekStart) {
-						return {
-							...card,
-							weeks: [...card.weeks, { days: Array(7).fill(false), weekStart }],
-						};
-					}
-					return card;
-				}),
-			);
-		}, 60 * 1000); // проверяем каждую минуту
-
-		return () => clearInterval(interval);
-	}, []);
+	if (loading) return <div className='min-h-screen bg-[#1a1625]' />;
 
 	return (
-		<div className='w-full min-h-screen flex justify-center items-start px-10 pt-4 pb-10 bg-[#1a1625] gap-8'>
-			{/* Левый блок */}
-			<div className='grid grid-cols-1 xl:grid-cols-2 gap-6 w-full max-w-[1200px] p-6 rounded-[50px] bg-[#241e33]'>
+		<div className='w-full min-h-screen flex justify-center items-start px-10 pt-10 pb-10 bg-[#1a1625] gap-8'>
+			{/* Сетка карточек */}
+			<div className='grid grid-cols-1 xl:grid-cols-2 gap-6 w-full max-w-[1200px] p-8 rounded-[50px] bg-[#241e33] min-h-[500px] content-start'>
 				{cards.map(card => {
-					const lastWeek = card.weeks?.[card.weeks.length - 1] ?? {
-						days: Array(7).fill(false),
-						weekStart: getWeekStart(new Date()),
-					};
+					const lastWeek = card.weeks?.[card.weeks.length - 1];
 					return (
 						<div
 							key={card.id}
-							className='flex flex-col w-full h-[300px] bg-blue-500 items-center justify-center rounded-[50px] text-white text-center text-2xl p-4'
+							onClick={() => markToday(card.id)}
+							className='group relative flex flex-col w-full h-[320px] bg-indigo-600 hover:bg-indigo-500 transition-all cursor-pointer rounded-[50px] text-white p-8 shadow-2xl overflow-hidden'
 						>
-							<div className='font-bold text-3xl'>{card.name}</div>
-							<div className='text-sm mt-2'>{card.description}</div>
-							<div className='text-sm mt-1'>
-								Goal: {card.weeklyGoal} times/week
-							</div>
-							<div className='text-sm mt-1'>
-								Weeks completed: {getCompletedWeeks(card)}
+							{/* Кнопка удаления */}
+							<button
+								onClick={e => deleteCard(e, card.id)}
+								className='absolute top-6 right-8 opacity-0 group-hover:opacity-100 transition-opacity w-10 h-10 bg-black/20 hover:bg-red-500 rounded-full flex items-center justify-center'
+							>
+								✕
+							</button>
+
+							<h3 className='font-bold text-3xl truncate pr-8'>{card.name}</h3>
+							<p className='text-sm opacity-70 mt-2 line-clamp-2'>
+								{card.description}
+							</p>
+
+							<div className='mt-4 space-y-1'>
+								<p className='text-xs font-medium uppercase tracking-wider opacity-60'>
+									Прогресс
+								</p>
+								<p className='text-lg'>Цель: {card.weekly_goal} дн/нед</p>
+								<p className='text-lg font-bold text-indigo-200'>
+									Закрыто недель: {getCompletedWeeks(card)}
+								</p>
 							</div>
 
-							{/* Квадраты текущей недели */}
-							<div className='flex gap-2 mt-auto'>
-								{lastWeek.days.map((done, index) => (
+							{/* Дни недели */}
+							<div className='flex gap-3 mt-auto justify-center'>
+								{lastWeek?.days.map((done, idx) => (
 									<div
-										key={index}
-										className={`w-6 h-6 rounded-sm border border-white/20 ${
-											done ? "bg-purple-600" : "bg-gray-400"
-										}`}
-									></div>
+										key={idx}
+										className={`w-10 h-10 rounded-xl border border-white/10 transition-all ${done ? "bg-white shadow-[0_0_15px_rgba(255,255,255,0.4)]" : "bg-black/20"}`}
+									/>
 								))}
 							</div>
 						</div>
@@ -144,53 +183,55 @@ export default function TracerPage() {
 			</div>
 
 			{/* Правая панель */}
-			<div className='flex flex-col gap-6 w-[350px] p-6 rounded-[50px] bg-[#241e33] self-start sticky top-4'>
-				<h2 className='text-white text-3xl font-bold mb-4'>Create Task</h2>
-				<div className='text-xs bg-[#1a1625] p-6 rounded-[30px] text-white flex flex-col gap-4 shadow-2xl'>
-					<input
-						type='text'
-						value={name}
-						onChange={e => setName(e.target.value)}
-						className='w-full p-3 rounded-xl bg-[#241e33] border border-white/5 outline-none focus:border-purple-500 transition-all placeholder:text-gray-500'
-						placeholder='Task Name'
-					/>
-					<input
-						type='text'
-						value={description}
-						onChange={e => setDescription(e.target.value)}
-						className='w-full p-3 rounded-xl bg-[#241e33] border border-white/5 outline-none focus:border-purple-500 transition-all placeholder:text-gray-500'
-						placeholder='Description'
-					/>
-					<input
-						type='number'
-						min='1'
-						max='7'
-						value={weeklyGoal}
-						onChange={e => setWeeklyGoal(Number(e.target.value))}
-						className='w-full p-3 rounded-xl bg-[#241e33] border border-white/5 outline-none focus:border-purple-500 transition-all placeholder:text-gray-500'
-						placeholder='Weekly Goal'
-					/>
-					<button
-						onClick={addCard}
-						className='w-full py-4 bg-purple-600 rounded-xl font-black uppercase text-sm tracking-widest hover:bg-purple-500 hover:scale-[1.02] active:scale-[0.98] transition-all shadow-lg shadow-purple-900/20'
-					>
-						Create Task
-					</button>
+			<aside className='w-[400px] bg-[#241e33] p-8 flex flex-col gap-8 rounded-[50px] border border-white/5 sticky top-10 h-fit'>
+				<div className='flex items-center gap-4 p-4 bg-[#1a1625] rounded-3xl'>
+					<div className='w-12 h-12 bg-purple-600 rounded-full flex items-center justify-center font-bold text-xl'>
+						{user?.email?.[0].toUpperCase()}
+					</div>
+					<div className='overflow-hidden'>
+						<p className='font-bold truncate text-white'>
+							{user?.user_metadata?.display_name || "Пользователь"}
+						</p>
+						<p className='text-xs text-gray-500 truncate'>{user?.email}</p>
+					</div>
 				</div>
 
-				<h3 className='text-white text-xl mt-4'>Mark Today's Tasks</h3>
-				{cards.map(card => (
-					<div key={card.id} className='flex gap-2 items-center'>
-						<span className='text-white text-sm'>{card.name}</span>
-						<button
-							onClick={() => markToday(card.id)}
-							className='py-2 px-4 bg-purple-600 rounded-lg text-white text-xs hover:bg-purple-500 transition'
-						>
-							Mark Today
-						</button>
+				<div className='flex flex-col gap-4'>
+					<h2 className='text-xl font-bold text-white px-2'>Новая привычка</h2>
+					<input
+						value={name}
+						onChange={e => setName(e.target.value)}
+						placeholder='Название'
+						className='w-full p-4 rounded-2xl bg-[#1a1625] text-white border border-white/5 outline-none focus:border-purple-500'
+					/>
+					<input
+						value={description}
+						onChange={e => setDescription(e.target.value)}
+						placeholder='Описание'
+						className='w-full p-4 rounded-2xl bg-[#1a1625] text-white border border-white/5 outline-none focus:border-purple-500'
+					/>
+					<div className='px-2'>
+						<div className='flex justify-between text-white text-sm mb-2'>
+							<span>Цель в неделю:</span>
+							<span className='font-bold text-purple-400'>{weeklyGoal}</span>
+						</div>
+						<input
+							type='range'
+							min='1'
+							max='7'
+							value={weeklyGoal}
+							onChange={e => setWeeklyGoal(Number(e.target.value))}
+							className='w-full accent-purple-500'
+						/>
 					</div>
-				))}
-			</div>
+					<button
+						onClick={addCard}
+						className='w-full py-4 bg-purple-600 rounded-2xl font-bold text-white hover:bg-purple-500 hover:scale-[1.02] active:scale-[0.95] transition-all shadow-lg'
+					>
+						Добавить
+					</button>
+				</div>
+			</aside>
 		</div>
 	);
 }

@@ -38,7 +38,7 @@ export default function RootLayout({
 					</div>
 
 					<div className='flex gap-4'>
-						<Link href='/login'>Log in</Link>
+						<Link href='/login'>Login</Link>
 						<Link href='/register'>Register</Link>
 					</div>
 				</nav>

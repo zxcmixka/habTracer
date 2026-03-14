@@ -1,16 +1,33 @@
 "use client";
 
 import { useState } from "react";
+import { createClient } from "@/utils/supabase/client";
+import { useRouter } from "next/navigation";
 
 export default function RegisterPage() {
 	const [email, setEmail] = useState("");
 	const [name, setName] = useState("");
 	const [password, setPassword] = useState("");
+	const router = useRouter();
+	const supabase = createClient();
 
-	const handleSubmit = (e: React.FormEvent) => {
+	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
-		console.log("Данные для входа:", { email, password, name });
-		// Здесь будет логика запроса к вашему API
+
+		const { error } = await supabase.auth.signUp({
+			email,
+			password,
+			options: {
+				data: { display_name: name }, // сохраняем имя в метаданные
+			},
+		});
+
+		if (error) {
+			alert(error.message);
+		} else {
+			alert("Проверьте почту для подтверждения!");
+			router.push("/login");
+		}
 	};
 
 	return (
