@@ -32,7 +32,8 @@ export default function TracerPage() {
 	const getWeekStart = (date: Date) => {
 		const d = new Date(date);
 		const day = d.getDay();
-		d.setDate(d.getDate() - day);
+		const diff = day === 0 ? 6 : day - 1;
+		d.setDate(d.getDate() - diff);
 		return d.toISOString().split("T")[0];
 	};
 
@@ -96,32 +97,40 @@ export default function TracerPage() {
 		if (!error) setCards(prev => prev.filter(c => c.id !== cardId));
 	};
 
-	// 4. Отметка дня (Toggle - вкл/выкл)
+	// 4. Отметка дня
 	const markToday = async (cardId: string) => {
 		const card = cards.find(c => c.id === cardId);
 		if (!card) return;
 
-		const weekStart = getWeekStart(new Date());
-		let weeks = [...(card.weeks ?? [])];
+		const now = new Date();
+		const currentTodayIndex = now.getDay(); // 0 - Вс, 1 - Пн...
+		const currentWeekStart = getWeekStart(now);
+
+		let weeks = JSON.parse(JSON.stringify(card.weeks ?? []));
 		let lastWeekIndex = weeks.length - 1;
 
-		if (lastWeekIndex < 0 || weeks[lastWeekIndex].weekStart !== weekStart) {
-			weeks.push({ days: Array(7).fill(false), weekStart });
+		if (
+			lastWeekIndex < 0 ||
+			weeks[lastWeekIndex].weekStart !== currentWeekStart
+		) {
+			weeks.push({ days: Array(7).fill(false), weekStart: currentWeekStart });
 			lastWeekIndex = weeks.length - 1;
 		}
 
-		const newWeeks = JSON.parse(JSON.stringify(weeks)); // Глубокая копия
-		newWeeks[lastWeekIndex].days[todayIndex] =
-			!newWeeks[lastWeekIndex].days[todayIndex];
+		weeks[lastWeekIndex].days[currentTodayIndex] =
+			!weeks[lastWeekIndex].days[currentTodayIndex];
 
 		const { error } = await supabase
 			.from("habits")
-			.update({ weeks: newWeeks })
+			.update({ weeks: weeks }) // передаем обновленный массив
 			.eq("id", cardId);
+
 		if (!error) {
 			setCards(prev =>
-				prev.map(c => (c.id === cardId ? { ...c, weeks: newWeeks } : c)),
+				prev.map(c => (c.id === cardId ? { ...c, weeks: weeks } : c)),
 			);
+		} else {
+			console.error("Supabase Error:", error.message);
 		}
 	};
 
@@ -136,14 +145,14 @@ export default function TracerPage() {
 	return (
 		<div className='w-full min-h-screen flex justify-center items-start px-10 pt-10 pb-10 bg-[#1a1625] gap-8'>
 			{/* Сетка карточек */}
-			<div className='grid grid-cols-1 xl:grid-cols-2 gap-6 w-full max-w-[1200px] p-8 rounded-[50px] bg-[#241e33] min-h-[500px] content-start'>
+			<div className='grid grid-cols-1 xl:grid-cols-2 gap-6 w-full max-w-[1200px] p-8 rounded-[50px] bg-[#241e33] min-h-[500px] content-start cursor-pointer select-none'>
 				{cards.map(card => {
 					const lastWeek = card.weeks?.[card.weeks.length - 1];
 					return (
 						<div
 							key={card.id}
 							onClick={() => markToday(card.id)}
-							className='group relative flex flex-col w-full h-[320px] bg-indigo-600 hover:bg-indigo-500 transition-all cursor-pointer rounded-[50px] text-white p-8 shadow-2xl overflow-hidden'
+							className='group relative flex flex-col w-full h-[320px] bg-purple-600 hover:bg-purple-500 hover:scale-[1.02] active:scale-[0.95] transition-all shadow-lg cursor-pointer rounded-[50px] text-white p-8 shadow-2xl overflow-hidden'
 						>
 							{/* Кнопка удаления */}
 							<button
@@ -170,12 +179,24 @@ export default function TracerPage() {
 
 							{/* Дни недели */}
 							<div className='flex gap-3 mt-auto justify-center'>
-								{lastWeek?.days.map((done, idx) => (
-									<div
-										key={idx}
-										className={`w-10 h-10 rounded-xl border border-white/10 transition-all ${done ? "bg-white shadow-[0_0_15px_rgba(255,255,255,0.4)]" : "bg-black/20"}`}
-									/>
-								))}
+								{(() => {
+									const days = lastWeek?.days || Array(7).fill(false);
+									const shiftedDays = [...days.slice(1), days[0]];
+									const labels = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
+
+									return shiftedDays.map((done, idx) => (
+										<div key={idx} className='flex flex-col items-center gap-1'>
+											<span className='text-[10px] opacity-40'>
+												{labels[idx]}
+											</span>
+											<div
+												className={`w-11 h-11 rounded-lg border border-white/10 transition-all ${
+													done ? "bg-white shadow-md" : "bg-black/20"
+												}`}
+											/>
+										</div>
+									));
+								})()}
 							</div>
 						</div>
 					);
